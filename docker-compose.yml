@@ -1,0 +1,167 @@
+version: "3.8"
+
+# ============================================================
+#  CobrApp — Docker Compose
+#  Desarrollo de Soluciones en la Nube | TECSUP 2025
+#  Servicios: n8n | python-api | redis | dashboard
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # n8n — Motor de automatización de flujos
+  # ----------------------------------------------------------
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: cobrapp_n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=${N8N_BASIC_AUTH_ACTIVE}
+      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD}
+      - N8N_HOST=${N8N_HOST}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL}
+      - WEBHOOK_URL=${WEBHOOK_URL}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=${N8N_BLOCK_ENV_ACCESS_IN_NODE:-false}
+      - GENERIC_TIMEZONE=America/Lima
+      - TZ=America/Lima
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n-workflow:/home/node/workflows:ro
+    networks:
+      - cobrapp_net
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ----------------------------------------------------------
+  # Cloudflare Tunnel — HTTPS público para n8n (webhooks Telegram)
+  # ----------------------------------------------------------
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cobrapp_tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://n8n:5678
+    networks:
+      - cobrapp_net
+    depends_on:
+      - n8n
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ----------------------------------------------------------
+  # Python API — FastAPI + OCR + Deduplicación + Persistencia
+  # ----------------------------------------------------------
+  python-api:
+    build:
+      context: ./python-api
+      dockerfile: Dockerfile
+    container_name: cobrapp_api
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      - REDIS_HOST=${REDIS_HOST}
+      - REDIS_PORT=${REDIS_PORT}
+      - REDIS_DEDUP_TTL=${REDIS_DEDUP_TTL}
+      - GOOGLE_SHEETS_ID=${GOOGLE_SHEETS_ID}
+      - GOOGLE_SHEET_NAME=${GOOGLE_SHEET_NAME}
+      - GOOGLE_CREDENTIALS_FILE=${GOOGLE_CREDENTIALS_FILE}
+      - LOG_LEVEL=${LOG_LEVEL}
+      - TZ=America/Lima
+    volumes:
+      - ./pagos:/app/pagos
+      - ./credentials:/app/credentials:ro
+    networks:
+      - cobrapp_net
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ----------------------------------------------------------
+  # Redis — Deduplicación de imágenes y pub/sub en tiempo real
+  # ----------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: cobrapp_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - cobrapp_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ----------------------------------------------------------
+  # Dashboard — Panel web en tiempo real (Valor agregado)
+  # ----------------------------------------------------------
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: cobrapp_dashboard
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-3000}:80"
+    networks:
+      - cobrapp_net
+    depends_on:
+      - python-api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://localhost/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  cobrapp_net:
+    driver: bridge
+    name: cobrapp_net
+
+volumes:
+  n8n_data:
+    name: cobrapp_n8n_data
+  redis_data:
+    name: cobrapp_redis_data

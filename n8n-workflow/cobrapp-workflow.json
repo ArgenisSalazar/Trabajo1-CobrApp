@@ -1,0 +1,268 @@
+{
+  "name": "CobrApp — Procesamiento de Pagos Yape/Plin",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      },
+      "id": "node-telegram-trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "CobrApp Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.message.photo !== undefined}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if-photo",
+      "name": "¿Tiene foto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/getFile?file_id={{$json.message.photo[$json.message.photo.length - 1].file_id}}",
+        "method": "GET",
+        "responseFormat": "json"
+      },
+      "id": "node-get-file-path",
+      "name": "Obtener ruta del archivo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [710, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/file/bot{{$env.TELEGRAM_BOT_TOKEN}}/{{$json.result.file_path}}",
+        "method": "GET",
+        "responseFormat": "file"
+      },
+      "id": "node-download-image",
+      "name": "Descargar imagen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [940, 200]
+    },
+    {
+      "parameters": {
+        "url": "http://python-api:8000/procesar-imagen",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-ocr-api",
+      "name": "API OCR — Procesar Imagen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1170, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.valido}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if-valid",
+      "name": "¿Pago válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1400, 200]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{$env.GOOGLE_SHEETS_ID}}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Pagos",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Fecha": "={{$json.fecha}}",
+            "Hora": "={{$json.hora}}",
+            "Nombre": "={{$json.nombre}}",
+            "Monto": "={{$json.monto}}",
+            "Tipo": "={{$json.tipo}}",
+            "Operacion": "={{$json.operacion}}",
+            "Hash": "={{$json.hash}}",
+            "Procesado_en": "={{$json.procesado_en}}"
+          },
+          "matchingColumns": ["Hash"]
+        }
+      },
+      "id": "node-google-sheets",
+      "name": "Registrar en Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1630, 100],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{$('Telegram Trigger').item.json.message.chat.id}}",
+        "text": "=✅ Pago registrado correctamente\n\n👤 Pagador: {{$('API OCR — Procesar Imagen').item.json.nombre || 'No detectado'}}\n💰 Monto: S/ {{$('API OCR — Procesar Imagen').item.json.monto}}\n📅 Fecha: {{$('API OCR — Procesar Imagen').item.json.fecha}} {{$('API OCR — Procesar Imagen').item.json.hora}}\n🔖 Tipo: {{$('API OCR — Procesar Imagen').item.json.tipo}}\n🔢 Operacion: {{$('API OCR — Procesar Imagen').item.json.operacion || 'N/A'}}\n\nCobrApp - Academia Fitness Lima",
+        "additionalFields": {}
+      },
+      "id": "node-confirm-telegram",
+      "name": "Confirmar pago ✅",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1860, 100],
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "CobrApp Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{$('Telegram Trigger').item.json.message.chat.id}}",
+        "text": "=⚠️ No se pudo procesar la imagen\n\nLa imagen enviada no parece ser un comprobante de pago Yape/Plin valido.\n\nVerifica que:\n- La imagen sea clara y legible\n- Muestre el monto y numero de operacion\n- Sea un comprobante de Yape o Plin\n\nSi el pago es correcto, contacta al administrador.",
+        "additionalFields": {}
+      },
+      "id": "node-error-telegram",
+      "name": "Notificar error ❌",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1630, 340],
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "CobrApp Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "59 23 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-schedule-reporte",
+      "name": "Reporte Diario (23:59)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 560]
+    },
+    {
+      "parameters": {
+        "url": "http://python-api:8000/reporte",
+        "method": "GET",
+        "responseFormat": "json"
+      },
+      "id": "node-get-reporte",
+      "name": "Obtener reporte del día",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [480, 560]
+    },
+    {
+      "parameters": {
+        "chatId": "={{$env.TELEGRAM_CHAT_ID}}",
+        "text": "=📊 REPORTE DIARIO - Academia Fitness Lima\n📅 Fecha: {{$json.fecha}}\n\n💰 Total recaudado: S/ {{$json.total_recaudado}}\n📋 Pagos registrados: {{$json.cantidad_pagos}}\n📈 Promedio por pago: S/ {{$json.promedio_pago}}\n\n🟣 Yape: S/ {{$json.por_tipo.Yape || 0}}\n🔵 Plin: S/ {{$json.por_tipo.Plin || 0}}\n\nGenerado automaticamente por CobrApp ✅",
+        "additionalFields": {}
+      },
+      "id": "node-send-reporte",
+      "name": "Enviar reporte al grupo",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [710, 560],
+      "credentials": {
+        "telegramApi": {
+          "id": "1",
+          "name": "CobrApp Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [[ { "node": "¿Tiene foto?", "type": "main", "index": 0 } ]]
+    },
+    "¿Tiene foto?": {
+      "main": [
+        [ { "node": "Obtener ruta del archivo", "type": "main", "index": 0 } ],
+        []
+      ]
+    },
+    "Obtener ruta del archivo": {
+      "main": [[ { "node": "Descargar imagen", "type": "main", "index": 0 } ]]
+    },
+    "Descargar imagen": {
+      "main": [[ { "node": "API OCR — Procesar Imagen", "type": "main", "index": 0 } ]]
+    },
+    "API OCR — Procesar Imagen": {
+      "main": [[ { "node": "¿Pago válido?", "type": "main", "index": 0 } ]]
+    },
+    "¿Pago válido?": {
+      "main": [
+        [ { "node": "Registrar en Google Sheets", "type": "main", "index": 0 } ],
+        [ { "node": "Notificar error ❌", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Registrar en Google Sheets": {
+      "main": [[ { "node": "Confirmar pago ✅", "type": "main", "index": 0 } ]]
+    },
+    "Reporte Diario (23:59)": {
+      "main": [[ { "node": "Obtener reporte del día", "type": "main", "index": 0 } ]]
+    },
+    "Obtener reporte del día": {
+      "main": [[ { "node": "Enviar reporte al grupo", "type": "main", "index": 0 } ]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["CobrApp", "Yape", "Plin", "Telegram", "OCR"]
+}

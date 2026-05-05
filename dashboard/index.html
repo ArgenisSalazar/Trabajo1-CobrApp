@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CobrApp — Dashboard de Pagos</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --morado: #6c3fc5;
+      --morado-light: #8b5cf6;
+      --verde: #10b981;
+      --rojo: #ef4444;
+      --amarillo: #f59e0b;
+      --bg: #0f0f1a;
+      --card: #1a1a2e;
+      --border: #2d2d4e;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      background: linear-gradient(135deg, var(--morado), #1e1b4b);
+      padding: 1rem 2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 1.5rem; font-weight: 700; }
+    header h1 span { color: #a78bfa; }
+    .badge-live {
+      background: var(--verde);
+      color: #fff;
+      border-radius: 99px;
+      padding: 0.2rem 0.75rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.6} }
+
+    /* ── Grid layout ── */
+    main { padding: 1.5rem 2rem; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+    }
+    .card-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .card-value { font-size: 2rem; font-weight: 700; margin-top: .25rem; }
+    .card-value.verde { color: var(--verde); }
+    .card-value.morado { color: var(--morado-light); }
+    .card-value.amarillo { color: var(--amarillo); }
+
+    /* ── Charts row ── */
+    .charts-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    @media(max-width:768px){ .charts-row{ grid-template-columns:1fr; } }
+    .chart-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; }
+    .chart-card h3 { font-size: .9rem; color: var(--muted); margin-bottom: 1rem; }
+
+    /* ── Tabla de pagos ── */
+    .table-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; }
+    .table-card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 1rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    th { text-align: left; color: var(--muted); font-weight: 500; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+    td { padding: .65rem .75rem; border-bottom: 1px solid #1f1f3a; }
+    tr:hover td { background: #1f1f3a; }
+    .badge {
+      display: inline-block;
+      padding: .15rem .6rem;
+      border-radius: 99px;
+      font-size: .75rem;
+      font-weight: 600;
+    }
+    .badge-yape { background: #6c3fc5; color: #fff; }
+    .badge-plin { background: #0ea5e9; color: #fff; }
+    .badge-desconocido { background: #4b5563; color: #fff; }
+    .badge-ok { background: #065f46; color: #6ee7b7; }
+    .badge-dup { background: #7f1d1d; color: #fca5a5; }
+
+    /* ── Notificación toast ── */
+    #toast {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 1.5rem;
+      background: var(--verde);
+      color: #fff;
+      padding: .75rem 1.25rem;
+      border-radius: 10px;
+      font-size: .875rem;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all .3s ease;
+      pointer-events: none;
+      z-index: 999;
+    }
+    #toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🏋️ <span>CobrApp</span> — Dashboard de Pagos</h1>
+    <div class="badge-live">● EN VIVO</div>
+  </header>
+
+  <main>
+    <!-- Stats -->
+    <div class="stats-grid">
+      <div class="card">
+        <div class="card-label">Total Recaudado Hoy</div>
+        <div class="card-value verde" id="totalRecaudado">S/ 0.00</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Pagos Registrados</div>
+        <div class="card-value morado" id="totalPagos">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Promedio por Pago</div>
+        <div class="card-value amarillo" id="promedio">S/ 0.00</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Pagos Yape</div>
+        <div class="card-value" id="totalYape" style="color:#a78bfa">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Pagos Plin</div>
+        <div class="card-value" id="totalPlin" style="color:#38bdf8">0</div>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="charts-row">
+      <div class="chart-card">
+        <h3>Distribución por tipo</h3>
+        <canvas id="chartTipo" height="220"></canvas>
+      </div>
+      <div class="chart-card">
+        <h3>Pagos por hora (hoy)</h3>
+        <canvas id="chartHora" height="220"></canvas>
+      </div>
+    </div>
+
+    <!-- Tabla -->
+    <div class="table-card">
+      <h2>📋 Últimos Pagos</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Hora</th>
+            <th>Nombre</th>
+            <th>Monto</th>
+            <th>Tipo</th>
+            <th>Operación</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody id="tablaPagos">
+          <tr><td colspan="6" style="color:var(--muted);text-align:center;padding:2rem">Esperando pagos…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <div id="toast"></div>
+
+  <script>
+    // ── Estado ──────────────────────────────────
+    const pagos = [];
+    let chartTipo = null;
+    let chartHora = null;
+
+    // ── Inicializar gráficos ─────────────────────
+    function initCharts() {
+      const ctxTipo = document.getElementById('chartTipo').getContext('2d');
+      chartTipo = new Chart(ctxTipo, {
+        type: 'doughnut',
+        data: {
+          labels: ['Yape', 'Plin', 'Desconocido'],
+          datasets: [{ data: [0, 0, 0], backgroundColor: ['#6c3fc5', '#0ea5e9', '#4b5563'], borderWidth: 0 }]
+        },
+        options: { plugins: { legend: { labels: { color: '#e2e8f0' } } } }
+      });
+
+      const ctxHora = document.getElementById('chartHora').getContext('2d');
+      const horas = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
+      chartHora = new Chart(ctxHora, {
+        type: 'bar',
+        data: {
+          labels: horas,
+          datasets: [{ label: 'Pagos', data: Array(24).fill(0), backgroundColor: '#6c3fc5', borderRadius: 4 }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxRotation: 90 }, grid: { color: '#2d2d4e' } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#2d2d4e' } }
+          }
+        }
+      });
+    }
+
+    // ── Actualizar UI ─────────────────────────────
+    function actualizarUI() {
+      const total = pagos.reduce((s, p) => s + parseFloat(p.monto || 0), 0);
+      document.getElementById('totalRecaudado').textContent = `S/ ${total.toFixed(2)}`;
+      document.getElementById('totalPagos').textContent = pagos.length;
+      document.getElementById('promedio').textContent = pagos.length
+        ? `S/ ${(total / pagos.length).toFixed(2)}` : 'S/ 0.00';
+
+      const yape = pagos.filter(p => p.tipo === 'Yape').length;
+      const plin = pagos.filter(p => p.tipo === 'Plin').length;
+      const desc = pagos.length - yape - plin;
+      document.getElementById('totalYape').textContent = yape;
+      document.getElementById('totalPlin').textContent = plin;
+
+      // Gráfico de tipo
+      chartTipo.data.datasets[0].data = [yape, plin, desc];
+      chartTipo.update();
+
+      // Gráfico de hora
+      const porHora = Array(24).fill(0);
+      pagos.forEach(p => {
+        if (p.hora) {
+          const h = parseInt(p.hora.split(':')[0]);
+          if (!isNaN(h)) porHora[h]++;
+        }
+      });
+      chartHora.data.datasets[0].data = porHora;
+      chartHora.update();
+
+      // Tabla
+      const tbody = document.getElementById('tablaPagos');
+      if (pagos.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:2rem">Esperando pagos…</td></tr>';
+        return;
+      }
+      tbody.innerHTML = [...pagos].reverse().slice(0, 50).map(p => `
+        <tr>
+          <td>${p.hora || '--'}</td>
+          <td>${p.nombre || '<span style="color:var(--muted)">No detectado</span>'}</td>
+          <td><strong style="color:var(--verde)">S/ ${parseFloat(p.monto || 0).toFixed(2)}</strong></td>
+          <td><span class="badge badge-${(p.tipo||'desconocido').toLowerCase()}">${p.tipo || 'Desconocido'}</span></td>
+          <td style="font-family:monospace;font-size:.8rem">${p.operacion || '—'}</td>
+          <td><span class="badge badge-ok">✓ OK</span></td>
+        </tr>
+      `).join('');
+    }
+
+    // ── Toast ────────────────────────────────────
+    function mostrarToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 3500);
+    }
+
+    // ── Cargar pagos iniciales (REST) ─────────────
+    async function cargarPagosIniciales() {
+      try {
+        const res = await fetch('/api/pagos');
+        const data = await res.json();
+        pagos.push(...(data.pagos || []));
+        actualizarUI();
+      } catch (e) {
+        console.warn('No se pudo conectar a la API:', e);
+      }
+    }
+
+    // ── SSE — tiempo real ─────────────────────────
+    function conectarSSE() {
+      const es = new EventSource('/api/eventos');
+      es.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.tipo === 'ping' || data.tipo === 'keepalive') return;
+        pagos.push(data);
+        actualizarUI();
+        mostrarToast(`✅ Pago S/ ${data.monto} de ${data.nombre || 'Desconocido'} registrado`);
+      };
+      es.onerror = () => {
+        console.warn('SSE desconectado, reconectando en 5s…');
+        es.close();
+        setTimeout(conectarSSE, 5000);
+      };
+    }
+
+    // ── Inicializar ───────────────────────────────
+    initCharts();
+    cargarPagosIniciales();
+    conectarSSE();
+
+    // Reporte automático cada 60 segundos
+    setInterval(async () => {
+      try {
+        const res = await fetch('/api/reporte');
+        const rep = await res.json();
+        document.getElementById('totalRecaudado').textContent = `S/ ${rep.total_recaudado?.toFixed(2) || '0.00'}`;
+      } catch (e) {}
+    }, 60000);
+  </script>
+</body>
+</html>
